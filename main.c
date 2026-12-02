@@ -23,7 +23,6 @@
 /* USER CODE BEGIN Includes */
 #include "bmi088.h"
 #include "i2c_recovery.h"
-#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -35,8 +34,6 @@
 /* USER CODE BEGIN PD */
 #define GYRO_INIT_ATTEMPTS (3U)    /* Init tries before giving up (engineering choice) */
 #define GYRO_RETRY_PERIOD_MS  (1000U)  /* Re-init interval while not NORMAL       */
-#define PRINT_PERIOD_MS       (100U)   /* Debug print to PuTTY: 10 lines/second   */
-#define UART_TX_TIMEOUT_MS    (20U)    /* ~90 chars at 115200 baud take ~8 ms     */
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -74,56 +71,6 @@ static void MX_USART1_UART_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
-/**
-  * @brief  Print one line of gyro data to the ST-LINK virtual COM port
-  *         (USART1, 115200 8N1), e.g. for PuTTY.
-  * @note   The gyro fields are copied with interrupts briefly disabled, so
-  *         the line never mixes two samples (TIM6 / I2C interrupts update
-  *         them). Main-loop use only: HAL_UART_Transmit() blocks ~8 ms.
-  * @param  init_status  Last result of bmi088_gyro_init().
-  */
-static void print_gyro(bmi088_status_t init_status)
-{
-  char line[128];
-  int len;
-  uint32_t primask;
-  uint32_t count;
-  bmi088_dev_state_t state;
-  uint8_t faults;
-  int16_t raw[BMI088_AXES];
-  bmi088_float32_t rate[BMI088_AXES];
-  uint8_t axis;
-
-  primask = __get_PRIMASK();
-  __disable_irq();
-  count = gyro_sample_count;
-  state = gyro.state;
-  faults = gyro.fault_count;
-  for (axis = 0U; axis < BMI088_AXES; axis++)
-  {
-    raw[axis] = gyro.sample[axis];
-    rate[axis] = gyro.angular_velocity[axis];
-  }
-  __set_PRIMASK(primask);
-
-  len = snprintf(line, sizeof(line),
-                 "n=%lu st=%u fc=%u init=%u  X=%+.6f Y=%+.6f Z=%+.6f rad/s  raw=%d %d %d\r\n",
-                 (unsigned long)count, (unsigned int)state, (unsigned int)faults,
-                 (unsigned int)init_status,
-                 (double)rate[0], (double)rate[1], (double)rate[2],
-                 (int)raw[0], (int)raw[1], (int)raw[2]);
-
-  if (len > 0)
-  {
-    if ((size_t)len >= sizeof(line))
-    {
-      len = (int)sizeof(line) - 1;    /* truncated: send what fits */
-    }
-    (void)HAL_UART_Transmit(&huart1, (const uint8_t *)line, (uint16_t)len,
-                            UART_TX_TIMEOUT_MS);
-  }
-}
-
 /* USER CODE END 0 */
 
 /**
@@ -138,7 +85,6 @@ int main(void)
   uint8_t gyro_attempt = 0U;
   uint32_t now;
   uint32_t gyro_retry_tick;
-  uint32_t print_tick;
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -177,7 +123,6 @@ int main(void)
   }
 
   gyro_retry_tick = HAL_GetTick();
-  print_tick = gyro_retry_tick;
 
   /* Start the 100 Hz timer: each TIM6 interrupt starts one gyro read.
    * Started even if init failed; reads begin once a re-init succeeds. */
@@ -220,13 +165,6 @@ int main(void)
       }
 
       gyro_status = bmi088_gyro_init(&gyro, &hi2c2);
-    }
-
-    /* Debug output only (not part of the data path): 10 lines per second. */
-    if ((now - print_tick) >= PRINT_PERIOD_MS)
-    {
-      print_tick = now;
-      print_gyro(gyro_status);
     }
   }
   /* USER CODE END 3 */
